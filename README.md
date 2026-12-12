@@ -9,7 +9,7 @@
 
 | Main Window | Chat Filters |
 |:---:|:---:|
-| <a href="Screenshots/1.jpg"><img src="Screenshots/MainWindow.png" width="400"></a> | <a href="Screenshots/2.jpg"><img src="Screenshots/2.jpg" width="400"></a> |
+| <a href="Screenshots/1.jpg"><img src="Screenshots/1.jpg" width="400"></a> | <a href="Screenshots/2.jpg"><img src="Screenshots/2.jpg" width="400"></a> |
 
 *Click on any screenshot to view it in full size.*
 
