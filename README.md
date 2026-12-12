@@ -1,18 +1,16 @@
 # WoW Chat Copy & Links
 
 **Version:** 1.2.0  
-**Game:** World of Warcraft: Wrath of the Lich King  
-**Client:** 3.3.5a (12340)  
-**Core:** TrinityCore  
-**Interface:** 30300  
+**Game:** World of Warcraft: Epoch Reborn
+**Client:** 3.3.5a 
 **Language:** English  
 
 <p align="center">
   <a href="Screenshots/1.jpg">
-    <img src="Screenshots/2.jpg" width="300">
+    <img src="Screenshots/1.jpg" width="300">
   </a>
-  <a href="Screenshots/screenshot2.png">
-    <img src="Screenshots/screenshot2.png" width="300">
+  <a href="Screenshots/2.jpg">
+    <img src="Screenshots/2.jpg" width="300">
   </a>
  
 </p>
