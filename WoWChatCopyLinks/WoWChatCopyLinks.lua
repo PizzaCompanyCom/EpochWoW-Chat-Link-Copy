@@ -3,7 +3,7 @@ local DB, history = nil, {}
 local MAX_HISTORY = 500
 local nextID, byID = 0, {}
 local channels = {
- CHAT_MSG_SAY=true, CHAT_MSG_RAID=true, CHAT_MSG_RAID_LEADER=true,
+ CHAT_MSG_SYSTEM=true, CHAT_MSG_YELL=true, CHAT_MSG_SAY=true, CHAT_MSG_RAID=true, CHAT_MSG_RAID_LEADER=true,
  CHAT_MSG_BATTLEGROUND=true, CHAT_MSG_BATTLEGROUND_LEADER=true,
  CHAT_MSG_CHANNEL=true,
  CHAT_MSG_GUILD=true,
@@ -222,7 +222,113 @@ end)
 local fontSize=CreateFrame("Slider","WoWCCLFontSize",ui,"OptionsSliderTemplate"); fontSize:SetWidth(125); fontSize:SetHeight(16); fontSize:SetPoint("TOPLEFT",320,-145); fontSize:SetMinMaxValues(10,24); fontSize:SetValueStep(1)
 WoWCCLFontSizeLow:SetText("10"); WoWCCLFontSizeHigh:SetText("24")
 fontSize:SetScript("OnValueChanged",function(self,value) value=math.floor(value+0.5); if DB then DB.fontSize=value end; WoWCCLFontSizeText:SetText("Font Size: "..value); if ui:IsShown() then UpdateRows() end end)
+
+-- Filter rules are shared by the history listener and the chat display filter.
+local filterKeys={"System","Guild","World","Say","Yell"}
+local filterWindow, filterButton
+local function FilterSettings()
+ if not DB then return end
+ if type(DB.filters)~="table" then DB.filters={} end
+ local d=DB.filters
+ if d.enabled==nil then d.enabled=false end
+ if d.keep==nil then d.keep=true end
+ if d.show==nil then d.show=true end
+ d.alpha=math.max(.15,math.min(1,tonumber(d.alpha) or .4))
+ d.opacity=math.max(.15,math.min(1,tonumber(d.opacity) or 1))
+ for _,k in ipairs(filterKeys) do
+  if type(d[k])~="table" then d[k]={enabled=false,all=false,begin=true,contains=true,case=false,starts="",words=""} end
+ end
+ return d
+end
+local filterCounts, lastBlocked={},{}
+local function FilterKey(event,...)
+ if event=="CHAT_MSG_SYSTEM" then return "System" end
+ if event=="CHAT_MSG_GUILD" then return "Guild" end
+ if event=="CHAT_MSG_SAY" then return "Say" end
+ if event=="CHAT_MSG_YELL" then return "Yell" end
+ if event=="CHAT_MSG_CHANNEL" then
+  local name=Lower(tostring((select(7,...)) or ""))
+  local full=Lower(tostring((select(2,...)) or "")):gsub("^%d+%.%s*","")
+  if name=="world" or full=="world" then return "World" end
+ end
+end
+local function Blocked(event,msg,...)
+ local d=FilterSettings(); if not d or not d.enabled then return false end
+ local k=FilterKey(event,...); local r=k and d[k]
+ if not r or not r.enabled then return false end
+ local value=Clean(msg); if not r.case then value=Lower(value) end
+ local function matches(list,prefix)
+  for line in tostring(list or ""):gmatch("[^\r\n]+") do
+   line=line:match("^%s*(.-)%s*$")
+   if not r.case then line=Lower(line) end
+   if line~="" and (prefix and value:sub(1,#line)==line or not prefix and value:find(line,1,true)) then return true end
+  end
+  return false
+ end
+ return r.all or (r.begin and matches(r.starts,true)) or (r.contains and matches(r.words,false)),k
+end
+local function CountBlocked(k,event,msg,sender,...)
+ local id=(select(9,...)); local signature=event.."\001"..tostring(sender).."\001"..tostring(msg).."\001"..tostring(id)
+ local now=GetTime(); if lastBlocked[signature] and now-lastBlocked[signature]<.2 then return end
+ for key,t in pairs(lastBlocked) do if now-t>1 then lastBlocked[key]=nil end end
+ lastBlocked[signature]=now; filterCounts[k]=(filterCounts[k] or 0)+1
+end
+local function BuildFilters()
+ local d=FilterSettings(); if not d then return end
+ local w=CreateFrame("Frame","WoWCCLFilters",UIParent); filterWindow=w
+ w:SetWidth(620); w:SetHeight(540); w:SetPoint("CENTER"); w:SetFrameStrata("DIALOG"); w:SetClampedToScreen(true); w:EnableMouse(true); w:SetMovable(true); w:RegisterForDrag("LeftButton")
+ w:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8",edgeFile="Interface\\DialogFrame\\UI-DialogBox-Border",edgeSize=24,insets={left=8,right=8,top=8,bottom=8}}); w:SetBackdropColor(0,0,0,d.opacity)
+ w:SetScript("OnDragStart",function(self) self:StartMoving() end); w:SetScript("OnDragStop",function(self) self:StopMovingOrSizing(); d.x,d.y=self:GetCenter() end)
+ if d.x and d.y then w:ClearAllPoints(); w:SetPoint("CENTER",UIParent,"BOTTOMLEFT",d.x,d.y) end
+ local function label(text,x,y) local t=w:CreateFontString(nil,"OVERLAY","GameFontNormal"); t:SetPoint("TOPLEFT",x,y); t:SetText(text); return t end
+ label("Chat Filters",20,-16); local close=CreateFrame("Button",nil,w,"UIPanelCloseButton"); close:SetPoint("TOPRIGHT",-4,-4)
+ local current="System"; local checks={}; local tabs={}; local fields={}; local loading=false
+ local function check(key,text,x,y,global)
+  local b=CreateFrame("CheckButton",nil,w,"UICheckButtonTemplate"); b:SetWidth(24); b:SetHeight(24); b:SetPoint("TOPLEFT",x,y); label(text,x+27,y-5)
+  b:SetScript("OnClick",function(self) local target=global and d or d[current]; target[key]=not not self:GetChecked(); if filterButton then if d.show then filterButton:Show() else filterButton:Hide() end end end)
+  checks[#checks+1]={b,key,global}; return b
+ end
+ check("enabled","Enable All Filters",20,-42,true); check("keep","Keep Filtered Messages in History",245,-42,true)
+ check("show","Show Filter Button",20,-68,true)
+ check("enabled","Enable Filter",20,-132); check("all","Hide All Messages",210,-132); check("case","Case Sensitive",410,-132)
+ check("begin","Filter by Beginning",20,-161); check("contains","Filter by Content",20,-297)
+ local function field(key,title,y)
+  label(title,24,y); local sf=CreateFrame("ScrollFrame","WoWCCLFilterScroll"..key,w,"UIPanelScrollFrameTemplate"); sf:SetPoint("TOPLEFT",24,y-19); sf:SetWidth(550); sf:SetHeight(88)
+  sf:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8",edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1}); sf:SetBackdropColor(.09,.09,.09,1); sf:SetBackdropBorderColor(.5,.5,.5,1)
+  local e=CreateFrame("EditBox",nil,sf); e:SetMultiLine(true); e:SetAutoFocus(false); e:SetFontObject(GameFontHighlight); e:SetWidth(540); e:SetHeight(88); e:SetTextInsets(5,5,4,4); sf:SetScrollChild(e)
+  e:SetScript("OnTextChanged",function(self) if not loading then d[current][key]=self:GetText() end; self:SetHeight(math.max(88,(select(2,self:GetText():gsub("\n","\n"))+1)*16+12)) end)
+  e:SetScript("OnEscapePressed",function(self) self:ClearFocus() end); sf:EnableMouse(true); sf:SetScript("OnMouseDown",function() e:SetFocus() end); fields[key]=e
+ end
+ field("starts","Starts With (one rule per line)",-187); field("words","Contains (one rule per line)",-323)
+ local counter=label("",24,-445)
+ local function refresh()
+  loading=true
+  for _,v in ipairs(checks) do v[1]:SetChecked((v[3] and d or d[current])[v[2]]) end
+  for key,e in pairs(fields) do e:ClearFocus(); e:SetText(d[current][key] or "") end
+  for key,b in pairs(tabs) do if key==current then b:LockHighlight() else b:UnlockHighlight() end end
+  loading=false
+ end
+ for i,key in ipairs(filterKeys) do local k=key; local b=Button(k,110,w); b:SetPoint("TOPLEFT",20+(i-1)*116,-100); tabs[k]=b; b:SetScript("OnClick",function() current=k; refresh() end) end
+ local function action(text,x,fn) local b=Button(text,110,w); b:SetPoint("BOTTOMLEFT",x,16); b:SetScript("OnClick",fn) end
+ action("Clear Rules",20,function() d[current].starts=""; d[current].words=""; refresh() end)
+ action("Reset Counters",140,function() filterCounts={}; lastBlocked={} end)
+ action("Apply",370,function() for _,e in pairs(fields) do e:ClearFocus() end end); action("Close",490,function() w:Hide() end)
+ local function slider(key,title,x,y)
+  local name="WoWCCLFilterSlider"..key; local a=CreateFrame("Slider",name,w,"OptionsSliderTemplate"); a:SetWidth(145); a:SetHeight(16); a:SetPoint("TOPLEFT",x,y); a:SetMinMaxValues(.15,1); a:SetValueStep(.05); _G[name.."Low"]:SetText("15%"); _G[name.."High"]:SetText("100%")
+  a:SetScript("OnValueChanged",function(self,v) d[key]=v; _G[name.."Text"]:SetText(title..": "..math.floor(v*100+.5).."%"); w:SetBackdropColor(0,0,0,d.opacity); if filterButton then filterButton:SetAlpha(d.alpha) end end); a:SetValue(d[key])
+ end
+ slider("alpha","Button Opacity",260,-468); slider("opacity","Background Opacity",445,-468)
+ w:SetScript("OnUpdate",function() counter:SetText("Blocked Messages: "..(filterCounts[current] or 0)) end)
+ w:SetScript("OnShow",refresh); w:Hide(); refresh()
+ filterButton=CreateFrame("Button","WoWCCLChatFilterButton",ChatFrame1); filterButton:SetWidth(18); filterButton:SetHeight(18); filterButton:SetPoint("TOPRIGHT",ChatFrame1,"TOPRIGHT",-3,-3); filterButton:SetFrameLevel(ChatFrame1:GetFrameLevel()+8); filterButton:SetNormalFontObject(GameFontNormalSmall); filterButton:SetText("F"); filterButton:SetAlpha(d.alpha)
+ filterButton:SetScript("OnEnter",function(self) self:SetAlpha(1); GameTooltip:SetOwner(self,"ANCHOR_TOP"); GameTooltip:AddLine("Chat Filters"); GameTooltip:Show() end); filterButton:SetScript("OnLeave",function(self) self:SetAlpha(d.alpha); GameTooltip:Hide() end)
+ filterButton:SetScript("OnClick",function() if w:IsShown() then w:Hide() else w:Show() end end); if not d.show then filterButton:Hide() end
+end
+local function ToggleFilters() if not filterWindow then BuildFilters() end; if filterWindow then if filterWindow:IsShown() then filterWindow:Hide() else filterWindow:Show() end end end
+local filterOpen=Button("Chat Filters",100); filterOpen:SetPoint("TOPRIGHT",-40,-40); filterOpen:SetScript("OnClick",ToggleFilters)
+SLASH_WOWCCLFILTER1="/cclfilter"; SlashCmdList.WOWCCLFILTER=ToggleFilters
 local function Push(event,msg,sender,...)
+ local blocked=Blocked(event,msg,...); if blocked and not FilterSettings().keep then return end
  if event=="CHAT_MSG_CHANNEL" then
   local channelName=select(2,...)
   local channelNumber=tonumber((select(6,...))) or tonumber(tostring(channelName or ""):match("^(%d+)"))
@@ -263,6 +369,7 @@ addon:SetScript("OnEvent",function(self,event,...)
   self:UnregisterEvent("ADDON_LOADED")
   self:RegisterEvent("PLAYER_LOGIN")
  elseif event=="PLAYER_LOGIN" then
+  BuildFilters()
   local button=CreateFrame("Button","WoWChatCopyLinksMinimapButton",Minimap)
   button:SetWidth(32); button:SetHeight(32); button:SetFrameStrata("MEDIUM")
   -- Round minimap button: icon cropped inside the circular minimap tracking border.
@@ -308,6 +415,8 @@ end
 -- The link targets our own recent-history entries and never executes external URLs.
 local function ChatCopyFilter(self,event,msg,sender,...)
  if type(msg)~="string" then return false end
+ local blocked,k=Blocked(event,msg,...); if blocked then CountBlocked(k,event,msg,sender,...); return true end
+ if not channels[event] then return false end
  if event=="CHAT_MSG_CHANNEL" then
   local channelName=select(2,...)
   local channelNumber=tonumber((select(6,...))) or tonumber(tostring(channelName or ""):match("^(%d+)"))
@@ -333,6 +442,8 @@ local function ChatCopyFilter(self,event,msg,sender,...)
 end
 if ChatFrame_AddMessageEventFilter then
  for event in pairs(channels) do ChatFrame_AddMessageEventFilter(event,ChatCopyFilter) end
+ ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM",ChatCopyFilter)
+ ChatFrame_AddMessageEventFilter("CHAT_MSG_YELL",ChatCopyFilter)
 end
 local oldSetItemRef=SetItemRef
 SetItemRef=function(link,text,button,...)

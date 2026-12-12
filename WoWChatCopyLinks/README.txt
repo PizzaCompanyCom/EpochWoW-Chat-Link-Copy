@@ -25,3 +25,6 @@ Search recent messages by text, player or channel. Select a player for Whisper, 
 Drag the lower-right grip to resize. Reset Window Size restores 900 x 650 (screen permitting). Background Opacity adjusts the window background. Message Text and Web Links are selectable copy fields.
 
 1.1.13: Solid black background, text player names, Message Font and Font Size (10-24), custom copy fields. Minimum window: 720 x 500.
+
+Chat Filters v1.2.0
+Open with F on the main chat, Chat Filters in the addon, or /cclfilter. Enable All Filters and Enable Filter for the selected tab. Enter one literal rule per line. Changes apply immediately. System and Yell are also included in history.
