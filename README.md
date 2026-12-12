@@ -1,4 +1,4 @@
-# WoW Chat Copy & Links
+# WoW Chat Copy & Links, Long Chats History, Chats Filtres
 
 **Version:** 1.2.0  
 **Game:** World of Warcraft: Epoch Reborn
